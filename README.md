@@ -16,6 +16,7 @@ It performs a consistency-focused backup flow:
 
 - `immich_backup.sh`
 - `immich_restore.sh`
+- `send_gmail_api.sh` (Gmail API notification helper)
 
 ## Requirements
 
@@ -23,6 +24,8 @@ It performs a consistency-focused backup flow:
   - `docker` (with Compose plugin)
   - `rsync`
   - `ssh`
+  - `curl`
+  - `base64`
 - Access to the Immich compose directory
 - SSH key for remote backup destination
 
@@ -63,13 +66,48 @@ Then run with:
   --db-password-file ~/.config/immich_pg_password
 ```
 
-## Cron example
+## Gmail API notifications (least privilege)
 
-Daily at 02:30 with lock to avoid overlapping runs:
+`send_gmail_api.sh` sends email using Gmail API OAuth2 with scope:
+
+- `https://www.googleapis.com/auth/gmail.send`
+
+Create `~/.config/immich_notify/gmail.env`:
+
+```bash
+GMAIL_CLIENT_ID='...'
+GMAIL_CLIENT_SECRET='...'
+GMAIL_REFRESH_TOKEN='...'
+GMAIL_FROM='backup-notify@example.com'
+GMAIL_TO='you@example.com'
+```
+
+Secure it:
+
+```bash
+mkdir -p ~/.config/immich_notify
+chmod 700 ~/.config/immich_notify
+chmod 600 ~/.config/immich_notify/gmail.env
+```
+
+Test:
+
+```bash
+./send_gmail_api.sh --subject "Immich test" --body "Notification test"
+```
+
+## Cron example (backup + email + external log)
+
+Daily at 02:30 with lock to avoid overlapping runs, log outside the repo, email on success/failure:
 
 ```cron
-30 2 * * * /usr/bin/flock -n /tmp/immich_backup.lock /path/to/repo/immich_backup.sh --compose-dir /path/to/immich --library-source /path/to/immich/library --library-dest backupuser@backup.example.com:/srv/backups/immich/library --db-dump-dir /path/to/immich/backups --db-dump-dest backupuser@backup.example.com:/srv/backups/immich/db --identity /home/USER/.ssh/backup_key --port 22 --db-service database --db-user postgres --db-password-file /home/USER/.config/immich_pg_password >> /path/to/repo/backup.log 2>&1
+30 2 * * * /bin/bash -lc 'REPO="/path/to/repo"; LOG_DIR="$HOME/.local/state/immich_backup_runner"; LOG_FILE="$LOG_DIR/backup.log"; mkdir -p "$LOG_DIR"; exec >>"$LOG_FILE" 2>&1; rc=0; /usr/bin/flock -n -E 75 /tmp/immich_backup.lock "$REPO/immich_backup.sh" --compose-dir /path/to/immich --library-source /path/to/immich/library --library-dest backupuser@backup.example.com:/srv/backups/immich/library --db-dump-dir /path/to/immich/backups --db-dump-dest backupuser@backup.example.com:/srv/backups/immich/db --identity /home/USER/.ssh/backup_key --port 22 --db-service database --db-user postgres --db-password-file /home/USER/.config/immich_pg_password || rc=$?; if [ "$rc" -eq 0 ]; then "$REPO/send_gmail_api.sh" --subject "Immich backup SUCCESS on $(/bin/hostname)" --body "Backup finished successfully at $(date -Is)."; elif [ "$rc" -ne 75 ]; then "$REPO/send_gmail_api.sh" --subject "Immich backup FAILED on $(/bin/hostname)" --body "Backup failed with exit code $rc at $(date -Is). Check backup log: $LOG_FILE"; fi'
 ```
+
+Notes:
+
+- `-E 75` makes lock contention return code `75`; this example skips email in that case.
+- Log path used: `~/.local/state/immich_backup_runner/backup.log`.
 
 ## Restore usage
 
