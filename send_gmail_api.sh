@@ -89,7 +89,7 @@ RAW_EMAIL="$(
   | tr -d '='
 )"
 
-TMP_RESPONSE="$(mktemp /tmp/opencode/send_gmail_api.XXXXXX)"
+TMP_RESPONSE="$(mktemp)"
 HTTP_CODE="$(
   curl -sS -o "$TMP_RESPONSE" -w "%{http_code}" \
     -X POST "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" \
